@@ -46,18 +46,30 @@ function paintChip(chip) {
     return
   }
 
+  const label = face.querySelector('.truncate')
   const live = face.classList.contains('text-ds-success')
   const cold = face.classList.contains('text-ds-warning')
 
   if (live || cold) {
     chip.removeAttribute('data-cache-local')
+
+    // Normalize the live/cold label: pipe divider, capitalized state word.
+    if (label) {
+      const next = label.textContent
+        .replace(/\s*·\s*/, ' | ')
+        .replace(/\blive\b/, 'Live')
+        .replace(/\bcold\b/, 'Cold')
+
+      if (next !== label.textContent) {
+        label.textContent = next
+      }
+    }
+
     return
   }
 
   // Unknown state: no live/cold class. Rename the bare "Cache" label and mark
   // the chip so the CSS above paints it green.
-  const label = face.querySelector('.truncate')
-
   if (label && label.textContent !== LOCAL_LABEL) {
     label.textContent = LOCAL_LABEL
   }
