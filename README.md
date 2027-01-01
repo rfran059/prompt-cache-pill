@@ -31,11 +31,9 @@ The plugin is generic; adding a provider never touches it:
 - **Loopback router fronting a hosted API** (like CPA): the router's own
   plugin sets one line on its profiles — `profile.prompt_cache_upstream_expiry
   = True` — and this plugin honours it. That declaration belongs to the router
-  plugin (only it knows the upstream contract), never to this one.
-- **Custom loopback proxy with no plugin** (like FreeLLMAPI): declare its base
-  URL once in config — `prompt_cache_pill.upstream_expiry_urls` (a list, or a
-  comma-separated string), matched by host:port — and the pill gets live/cold
-  windows. No code anywhere; the declaration is data, not a special case.
+  plugin (only it knows the upstream contract), never to this one. A loopback
+  route with no declaration (a custom proxy with no plugin) renders as
+  "Cache Hot (Local)": the conservative state, never a guessed window.
 
 ## Desktop half — `desktop/plugin.js`
 

@@ -19,60 +19,14 @@ import logging
 logger = logging.getLogger(__name__)
 
 _MARKER = "_prompt_cache_upstream_expiry_patched"
-_config_cache: dict = {"mtime": None, "urls": ()}
-
-
-def _declared_urls() -> tuple[str, ...]:
-    """Loopback base URLs the user declared (in config) as fronting hosted APIs.
-
-    Generic by design: no provider names or ports are baked into the plugin.
-    ``prompt_cache_pill.upstream_expiry_urls`` accepts a list or a
-    comma-separated string; the cache is keyed on the config file's mtime.
-    """
-    try:
-        import os
-        from pathlib import Path
-
-        from hermes_cli.config import load_config
-
-        cfg_path = Path(os.environ.get("HERMES_HOME", "")) / "config.yaml"
-        mtime = cfg_path.stat().st_mtime if cfg_path.exists() else None
-        if _config_cache["mtime"] == mtime:
-            return _config_cache["urls"]
-        value = load_config().get("prompt_cache_pill", {}).get("upstream_expiry_urls")
-        if isinstance(value, str):
-            urls = tuple(u.strip() for u in value.split(",") if u.strip())
-        elif isinstance(value, (list, tuple)):
-            urls = tuple(str(u).strip() for u in value if str(u).strip())
-        else:
-            urls = ()
-        _config_cache["mtime"] = mtime
-        _config_cache["urls"] = urls
-        return urls
-    except Exception:  # noqa: BLE001 - a config failure must never break a turn
-        return ()
-
-
-def _same_host(url_a: str, url_b: str) -> bool:
-    """True when both URLs name the same host:port (path and scheme aside)."""
-    try:
-        from urllib.parse import urlparse
-
-        a, b = urlparse(url_a), urlparse(url_b)
-        return bool(a.netloc and a.netloc == b.netloc)
-    except Exception:  # noqa: BLE001
-        return False
 
 
 def _upstream_expiry(provider: str, base_url: str) -> bool:
-    """True when the route's cache expires on an upstream clock.
+    """True when the route's own provider profile declares its cache expires on the upstream clock.
 
-    Two declarations, either sufficient: the route's own provider profile
-    declares ``prompt_cache_upstream_expiry``, or the user declared the base
-    URL in config. Resolves to exactly one profile — the named one, else the
-    one claiming the host (a ``custom`` endpoint) — never "any profile on
-    this host": two profiles can share a loopback base URL, and a declaration
-    on one must not bleed into the other.
+    Resolves to exactly one profile — the named one, else the one claiming the host (a ``custom``
+    endpoint) — never "any profile on this host": two profiles can share a loopback base URL, and
+    a declaration on one must not bleed into the other.
     """
     try:
         from providers import get_provider_profile, profile_for_host
@@ -82,15 +36,9 @@ def _upstream_expiry(provider: str, base_url: str) -> bool:
             profile = get_provider_profile(str(provider).strip().lower())
         if profile is None and base_url:
             profile = profile_for_host(base_url)
-        if profile is not None and getattr(profile, "prompt_cache_upstream_expiry", False):
-            return True
+        return bool(getattr(profile, "prompt_cache_upstream_expiry", False)) if profile is not None else False
     except Exception:  # noqa: BLE001 - a lookup failure must never break a turn
-        pass
-    if base_url:
-        for declared in _declared_urls():
-            if _same_host(base_url, declared):
-                return True
-    return False
+        return False
 
 
 def _make_estimated_end(clock, original):
