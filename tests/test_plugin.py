@@ -139,3 +139,33 @@ def test_plugin_is_model_and_provider_agnostic(patched, registry, monkeypatch):
     event = _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
     assert event.estimated_until == T0 + 1800
     assert prompt_cache_warm_until(agent) == T0 + 1800
+
+
+def test_a_config_declared_loopback_url_gets_a_finite_cache_end(patched, registry, monkeypatch):
+    """A custom loopback proxy declared in config (no profile flag) still gets a window."""
+    import hermes_cli.config as config_module
+
+    monkeypatch.setattr(config_module, "load_config", lambda: {
+        "prompt_cache_pill": {"upstream_expiry_urls": ["http://127.0.0.1:31415/v1"]},
+    })
+    agent = SimpleNamespace(
+        provider="custom", base_url="http://127.0.0.1:31415/v1", model="auto", api_mode="chat_completions",
+        session_id="s1", _cache_ttl=None, _use_prompt_caching=False, _session_db=None,
+        context_compressor=SimpleNamespace(compression_count=0),
+    )
+    event = _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
+    assert event.estimated_until == T0 + 1800
+    assert prompt_cache_warm_until(agent) == T0 + 1800
+
+
+def test_a_config_declared_url_does_not_bleed_to_another_loopback_port(patched, registry, monkeypatch):
+    """The declaration is host:port scoped; a different loopback port stays local."""
+    import hermes_cli.config as config_module
+
+    monkeypatch.setattr(config_module, "load_config", lambda: {
+        "prompt_cache_pill": {"upstream_expiry_urls": ["http://127.0.0.1:31415/v1"]},
+    })
+    agent = _loopback_agent("plain-loopback", False)  # 127.0.0.1:8888, undeclared
+    event = _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
+    assert event.estimated_until is None
+    assert prompt_cache_warm_until(agent) is None
