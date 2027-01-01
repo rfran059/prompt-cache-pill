@@ -19,6 +19,20 @@ Provider- and model-agnostic: any provider plugin that sets the flag on its
 profile is honoured (CLIProxyAPI already does). Genuinely local servers leave
 it unset and keep their no-expiry behaviour.
 
+## Adding a provider — nothing to change here
+
+The plugin is generic; adding a provider never touches it:
+
+- **Remote / OAuth** (OpenAI, Anthropic, …): core already gives them finite
+  windows. Nothing to do.
+- **Local endpoint** (Basalt on `127.0.0.1:8081`, llama.cpp, vLLM): the pill
+  shows "Cache Hot (Local)". Correct — a local cache has no time-based expiry.
+  Nothing to do.
+- **Loopback router fronting a hosted API** (like CPA): the router's own
+  plugin sets one line on its profiles — `profile.prompt_cache_upstream_expiry
+  = True` — and this plugin honours it. That declaration belongs to the router
+  plugin (only it knows the upstream contract), never to this one.
+
 ## Desktop half — `desktop/plugin.js`
 
 Paints the prompt-cache pill. Live: warm amber (fire). Cold: ice cyan (deepened
