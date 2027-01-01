@@ -20,6 +20,13 @@ logger = logging.getLogger(__name__)
 
 _MARKER = "_prompt_cache_upstream_expiry_patched"
 
+#: A far-future ``warm_until`` marking a genuinely local route (no expiry clock) so the
+#: status-bar pill can tell "local" from "unknown". Real tiers never exceed 12h; the
+#: desktop half renders the day-scale duration as "Cache Hot (Local)". Consumers that
+#: read a warm-until for text (``/usage``, ``/status``) get None instead via the
+#: ``render_prompt_cache_state`` wrapper below.
+_LOCAL_SENTINEL_SECONDS = 10 * 365 * 24 * 3600
+
 
 def _upstream_expiry(provider: str, base_url: str) -> bool:
     """True when the route's own provider profile declares its cache expires on the upstream clock.
@@ -100,6 +107,77 @@ def _make_stored_window(clock, original):
     return _stored_window
 
 
+def _is_local_window(clock, window, *, provider, base_url) -> bool:
+    """A known window with no estimated end on a local endpoint: warm until evicted, never cold.
+
+    Distinguishes a genuinely local server from an undeclared route (unknown
+    confidence, or no window at all) — the pill renders the former "Cache Hot
+    (Local)" and the latter "Cache Unknown".
+    """
+    if window is None or window.confidence == clock.UNKNOWN or window.estimated_until is not None:
+        return False
+    try:
+        from agent.model_metadata import is_local_endpoint
+
+        return is_local_endpoint(base_url) and not _upstream_expiry(provider, base_url)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _make_warm_until(clock, original):
+    def _warm_until(agent):
+        result = original(agent)
+        if result is not None:
+            return result
+        try:
+            import time
+
+            window = clock.cache_window(agent)
+            if _is_local_window(clock, window, provider=str(getattr(agent, "provider", "") or ""),
+                                base_url=str(getattr(agent, "base_url", "") or "")):
+                return time.time() + _LOCAL_SENTINEL_SECONDS
+        except Exception:  # noqa: BLE001 - the original None stands
+            pass
+        return None
+
+    return _warm_until
+
+
+def _make_stored_warm_until(clock, original):
+    def _stored_warm_until(raw_clock, *, session_id, generation, saved_route=(None, None, None)):
+        result = original(raw_clock, session_id=session_id, generation=generation, saved_route=saved_route)
+        if result is not None:
+            return result
+        try:
+            import time
+
+            window = clock._stored_window(raw_clock, session_id=session_id, generation=generation,
+                                          saved_route=saved_route)
+            provider, base_url, _model = clock._route_key(*saved_route)
+            if _is_local_window(clock, window, provider=provider, base_url=base_url):
+                return time.time() + _LOCAL_SENTINEL_SECONDS
+        except Exception:  # noqa: BLE001 - the original None stands
+            pass
+        return None
+
+    return _stored_warm_until
+
+
+def _make_render_prompt_cache_state(clock, original):
+    def _render_prompt_cache_state(warm_until, *, now=None):
+        try:
+            import time
+
+            if isinstance(warm_until, (int, float)) and not isinstance(warm_until, bool):
+                if warm_until - (time.time() if now is None else now) > 30 * 24 * 3600:
+                    return None  # the local sentinel: no expiry to report
+        except Exception:  # noqa: BLE001
+            pass
+        return original(warm_until, now=now)
+
+    return _render_prompt_cache_state
+
+
 def register(ctx=None) -> None:
     """Patch ``agent.prompt_cache_clock`` so declaring loopback routes get a finite window."""
     try:
@@ -117,6 +195,11 @@ def register(ctx=None) -> None:
         clock._estimated_end = _make_estimated_end(clock, clock._estimated_end)
         clock._managed_idle_end = _make_managed_idle_end(clock, clock._managed_idle_end)
         clock._stored_window = _make_stored_window(clock, clock._stored_window)
+        clock.prompt_cache_warm_until = _make_warm_until(clock, clock.prompt_cache_warm_until)
+        clock.stored_prompt_cache_warm_until = _make_stored_warm_until(
+            clock, clock.stored_prompt_cache_warm_until)
+        clock.render_prompt_cache_state = _make_render_prompt_cache_state(
+            clock, clock.render_prompt_cache_state)
     except Exception as exc:  # noqa: BLE001 - core shapes moved; leave it alone
         logger.warning("prompt-cache-pill: patch failed (%s); clock left unpatched", exc)
         return

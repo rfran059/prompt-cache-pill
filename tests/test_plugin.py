@@ -39,15 +39,18 @@ def _load_plugin():
 
 @pytest.fixture
 def patched(monkeypatch):
-    """Register the plugin, then restore the three wrapped clock functions after."""
+    """Register the plugin, then restore the wrapped clock functions after."""
     import agent.prompt_cache_clock as clock
 
-    originals = (clock._estimated_end, clock._managed_idle_end, clock._stored_window)
+    names = ("_estimated_end", "_managed_idle_end", "_stored_window",
+             "prompt_cache_warm_until", "stored_prompt_cache_warm_until", "render_prompt_cache_state")
+    originals = {name: getattr(clock, name) for name in names}
     plugin = _load_plugin()
     plugin.register(None)
     assert getattr(clock, "_prompt_cache_upstream_expiry_patched", False), "plugin did not patch"
     yield plugin
-    clock._estimated_end, clock._managed_idle_end, clock._stored_window = originals
+    for name, original in originals.items():
+        setattr(clock, name, original)
     if hasattr(clock, "_prompt_cache_upstream_expiry_patched"):
         delattr(clock, "_prompt_cache_upstream_expiry_patched")
 
@@ -108,8 +111,40 @@ def test_a_plain_loopback_route_keeps_no_time_based_expiry(patched, registry, mo
     event = _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
     assert event.guaranteed_until == T0 + 1800
     assert event.estimated_until is None
-    assert prompt_cache_warm_until(agent) is None
     assert not prompt_cache_is_cold(agent, now=T0 + 10 * 3600)
+
+
+def test_a_plain_loopback_route_reports_the_local_sentinel(patched, registry, monkeypatch):
+    """A genuinely local window (no estimated end) reads as far-future, so the pill can
+    tell "local" from "unknown" without guessing a lifetime."""
+    import time
+
+    import agent.prompt_cache_clock as clock
+
+    agent = _loopback_agent("plain-loopback", False)
+    _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
+    warm = clock.prompt_cache_warm_until(agent)
+    assert warm is not None and warm - time.time() > 30 * 24 * 3600
+
+
+def test_a_declaring_loopback_route_never_gets_the_local_sentinel(patched, registry, monkeypatch):
+    import agent.prompt_cache_clock as clock
+
+    agent = _loopback_agent("cpa-loopback", True)
+    _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
+    assert clock.prompt_cache_warm_until(agent) == T0 + 1800
+
+
+def test_a_saved_local_window_reports_the_local_sentinel(patched, registry):
+    import agent.prompt_cache_clock as clock
+
+    _loopback_agent("plain-loopback", False)
+    raw = _stored_event("plain-loopback", "gpt-test", estimated_until=None)
+    import time
+
+    warm = clock.stored_prompt_cache_warm_until(raw, session_id="s1", generation=0,
+                                                saved_route=("plain-loopback", LOOPBACK_URL, "gpt-test"))
+    assert warm is not None and warm - time.time() > 30 * 24 * 3600
 
 
 def test_a_saved_clock_without_an_estimate_is_resolved_on_a_declaring_loopback_route(patched, registry):
@@ -120,16 +155,22 @@ def test_a_saved_clock_without_an_estimate_is_resolved_on_a_declaring_loopback_r
 
     _loopback_agent("plain-loopback", False)
     plain = _stored_event("plain-loopback", "gpt-test")
-    assert stored_prompt_cache_warm_until(plain, session_id="s1", generation=0,
-                                          saved_route=("plain-loopback", LOOPBACK_URL, "gpt-test")) is None
+    import agent.prompt_cache_clock as clock
+    import time
+
+    warm = clock.stored_prompt_cache_warm_until(plain, session_id="s1", generation=0,
+                                                saved_route=("plain-loopback", LOOPBACK_URL, "gpt-test"))
+    assert warm is not None and warm - time.time() > 30 * 24 * 3600  # local sentinel, not unknown
 
 
 def test_second_register_is_a_noop(patched):
     import agent.prompt_cache_clock as clock
 
-    first = (clock._estimated_end, clock._managed_idle_end, clock._stored_window)
+    names = ("_estimated_end", "_managed_idle_end", "_stored_window",
+             "prompt_cache_warm_until", "stored_prompt_cache_warm_until", "render_prompt_cache_state")
+    first = {name: getattr(clock, name) for name in names}
     patched.register(None)
-    assert (clock._estimated_end, clock._managed_idle_end, clock._stored_window) == first
+    assert {name: getattr(clock, name) for name in names} == first
 
 
 def test_plugin_is_model_and_provider_agnostic(patched, registry, monkeypatch):
