@@ -2,11 +2,13 @@
  * prompt-cache-pill — desktop half.
  *
  * Paints the portal status-bar prompt-cache pill:
- *   live  → warm amber (fire)
- *   cold  → ice cyan (deepened in light themes)
- *   local → "Cache Hot (Local)" in light green: the unknown state, where no route
- *           clock applies (a local server, warm until evicted). Core renders
- *           it as a bare tertiary "Cache"; the observer below renames it.
+ *   live    → warm amber (fire)
+ *   cold    → ice cyan (deepened in light themes)
+ *   unknown → "Cache Unknown" in the shell's tertiary ink. No route clock
+ *             applies (a local server, or an undeclared loopback route whose
+ *             expiry is not declared) — core renders it as a bare "Cache";
+ *             the observer below renames it. Never claim "local": the pill
+ *             cannot tell a local server from an undeclared router.
  *
  * The portal shell pins every chip to primary ink, hiding the state colour,
  * so this injects scoped exceptions. The gateway half (../__init__.py) makes
@@ -28,16 +30,9 @@ const CSS = `
 :root[data-shell='portal']:not(.dark) [data-slot='portal-status-bar-chip'][data-status-item='prompt-cache'] > .text-ds-warning {
   color: var(--portal-raw-cyan-ink-light, #00696b);
 }
-/* Unknown state (no route clock): the observer marks the chip; paint its face a light green. */
-:root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='prompt-cache'][data-cache-local='hot'] > * {
-  color: var(--portal-raw-green-ink-dark, #3fd68a);
-}
-:root[data-shell='portal']:not(.dark) [data-slot='portal-status-bar-chip'][data-status-item='prompt-cache'][data-cache-local='hot'] > * {
-  color: var(--portal-raw-green-deep, #086b36);
-}
 `
 
-const LOCAL_LABEL = 'Cache Hot (Local)'
+const UNKNOWN_LABEL = 'Cache Unknown'
 
 function paintChip(chip) {
   const face = chip.firstElementChild
@@ -51,8 +46,6 @@ function paintChip(chip) {
   const cold = face.classList.contains('text-ds-warning')
 
   if (live || cold) {
-    chip.removeAttribute('data-cache-local')
-
     // Normalize the live/cold label: pipe divider, capitalized state word.
     if (label) {
       const next = label.textContent
@@ -68,13 +61,11 @@ function paintChip(chip) {
     return
   }
 
-  // Unknown state: no live/cold class. Rename the bare "Cache" label and mark
-  // the chip so the CSS above paints it green.
-  if (label && label.textContent !== LOCAL_LABEL) {
-    label.textContent = LOCAL_LABEL
+  // Unknown state: no live/cold class. Rename the bare "Cache" label; the
+  // tertiary ink already reads as "no information".
+  if (label && label.textContent !== UNKNOWN_LABEL) {
+    label.textContent = UNKNOWN_LABEL
   }
-
-  chip.setAttribute('data-cache-local', 'hot')
 }
 
 function paintAll() {
@@ -86,7 +77,7 @@ function paintAll() {
 export default {
   id: STYLE_ID,
   name: 'Prompt cache pill',
-  description: 'Fire/ice ink for the prompt-cache status pill (amber live, cyan cold, light green local).',
+  description: 'Fire/ice ink for the prompt-cache status pill (amber live, cyan cold, unknown otherwise).',
   register(ctx) {
     let style = document.querySelector(`style[data-plugin="${STYLE_ID}"]`)
 
