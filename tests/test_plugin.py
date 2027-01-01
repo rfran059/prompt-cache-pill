@@ -163,14 +163,15 @@ def test_a_saved_clock_without_an_estimate_is_resolved_on_a_declaring_loopback_r
     assert warm is not None and warm - time.time() > 30 * 24 * 3600  # local sentinel, not unknown
 
 
-def test_second_register_is_a_noop(patched):
+def test_second_register_replaces_not_nests(patched, registry, monkeypatch):
+    """A reload re-installs the wrappers on the true originals, so behavior is unchanged."""
     import agent.prompt_cache_clock as clock
 
-    names = ("_estimated_end", "_managed_idle_end", "_stored_window",
-             "prompt_cache_warm_until", "stored_prompt_cache_warm_until", "render_prompt_cache_state")
-    first = {name: getattr(clock, name) for name in names}
     patched.register(None)
-    assert {name: getattr(clock, name) for name in names} == first
+    assert getattr(clock, "_prompt_cache_upstream_expiry_patched", False)
+    agent = _loopback_agent("cpa-loopback", True)
+    event = _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
+    assert event.estimated_until == T0 + 1800
 
 
 def test_plugin_is_model_and_provider_agnostic(patched, registry, monkeypatch):

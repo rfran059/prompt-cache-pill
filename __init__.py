@@ -19,6 +19,10 @@ import logging
 logger = logging.getLogger(__name__)
 
 _MARKER = "_prompt_cache_upstream_expiry_patched"
+_ORIGINALS = "_prompt_cache_upstream_expiry_originals"
+_TARGETS = ("_estimated_end", "_managed_idle_end", "_stored_window",
+            "prompt_cache_warm_until", "stored_prompt_cache_warm_until",
+            "render_prompt_cache_state")
 
 #: A far-future ``warm_until`` marking a genuinely local route (no expiry clock) so the
 #: status-bar pill can tell "local" from "unknown". Real tiers never exceed 12h; the
@@ -179,29 +183,39 @@ def _make_render_prompt_cache_state(clock, original):
 
 
 def register(ctx=None) -> None:
-    """Patch ``agent.prompt_cache_clock`` so declaring loopback routes get a finite window."""
+    """Wrap the clock's decision points. Idempotent; safe to call on reload."""
     try:
         import agent.prompt_cache_clock as clock
         import agent.prompt_caching as caching
     except Exception as exc:  # noqa: BLE001 - never fail discovery over an optional feature
         logger.warning("prompt-cache-pill: core modules unavailable (%s); skipping", exc)
         return
-    if getattr(clock, _MARKER, False):
-        return  # already patched (a reload)
+
     if hasattr(caching, "declared_upstream_expiry"):
         logger.info("prompt-cache-pill: core already honours prompt_cache_upstream_expiry; no-op")
         return
+
+    if getattr(clock, _MARKER, False):
+        # Already patched (e.g. a plugin reload): restore the true originals so
+        # the new wrappers replace, not nest, the old ones.
+        for name, original in getattr(clock, _ORIGINALS, {}).items():
+            setattr(clock, name, original)
+        delattr(clock, _MARKER)
+
+    originals = {name: getattr(clock, name) for name in _TARGETS}
     try:
-        clock._estimated_end = _make_estimated_end(clock, clock._estimated_end)
-        clock._managed_idle_end = _make_managed_idle_end(clock, clock._managed_idle_end)
-        clock._stored_window = _make_stored_window(clock, clock._stored_window)
-        clock.prompt_cache_warm_until = _make_warm_until(clock, clock.prompt_cache_warm_until)
+        clock._estimated_end = _make_estimated_end(clock, originals["_estimated_end"])
+        clock._managed_idle_end = _make_managed_idle_end(clock, originals["_managed_idle_end"])
+        clock._stored_window = _make_stored_window(clock, originals["_stored_window"])
+        clock.prompt_cache_warm_until = _make_warm_until(clock, originals["prompt_cache_warm_until"])
         clock.stored_prompt_cache_warm_until = _make_stored_warm_until(
-            clock, clock.stored_prompt_cache_warm_until)
+            clock, originals["stored_prompt_cache_warm_until"])
         clock.render_prompt_cache_state = _make_render_prompt_cache_state(
-            clock, clock.render_prompt_cache_state)
+            clock, originals["render_prompt_cache_state"])
     except Exception as exc:  # noqa: BLE001 - core shapes moved; leave it alone
         logger.warning("prompt-cache-pill: patch failed (%s); clock left unpatched", exc)
         return
+
+    setattr(clock, _ORIGINALS, originals)
     setattr(clock, _MARKER, True)
     logger.info("prompt-cache-pill: patched prompt_cache_clock for prompt_cache_upstream_expiry")
