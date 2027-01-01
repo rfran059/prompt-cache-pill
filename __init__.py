@@ -3,8 +3,14 @@
 A provider profile (e.g. CLIProxyAPI) can declare ``prompt_cache_upstream_expiry`` when its
 loopback URL fronts a hosted API whose prompt cache still expires on the upstream clock. Core
 treats every local endpoint as "warm until evicted" (no estimated end), so the status-bar
-live/cold pill never appears for such routes. This plugin wraps the three decision points in
-``agent.prompt_cache_clock`` to take the coverage-based estimate for declaring routes instead.
+live/cold pill never appears for such routes. This plugin wraps the clock's decision points in
+``agent.prompt_cache_clock`` to take the coverage-based estimate for declaring routes instead,
+and marks routes whose provider declares ``prompt_cache_local`` with a far-future warm-until so
+the pill can tell "Cache Hot (Local)" from "Cache Unknown". Both declarations are plain
+attributes on the provider's own profile, set by its own plugin — this one holds no provider
+knowledge. Undeclared loopback routes keep no estimated end: the clock produces identical
+windows for a local server and an undeclared router, so the pill renders them "Cache Unknown",
+never a guessed local.
 
 It lives in ``$HERMES_HOME/plugins``, outside the checkout, so it survives ``hermes update``
 (unlike a checkout patch). If core ever grows a native ``declared_upstream_expiry`` helper,
@@ -24,15 +30,29 @@ logger = logging.getLogger(__name__)
 
 _MARKER = "_prompt_cache_upstream_expiry_patched"
 _ORIGINALS = "_prompt_cache_upstream_expiry_originals"
-_TARGETS = ("_estimated_end", "_managed_idle_end", "_stored_window")
+_TARGETS = ("_estimated_end", "_managed_idle_end", "_stored_window",
+            "prompt_cache_warm_until", "stored_prompt_cache_warm_until",
+            "render_prompt_cache_state")
+
+#: A far-future ``warm_until`` marking a route whose provider declares it genuinely
+#: local (``prompt_cache_local``): no expiry clock, warm until evicted. Real tiers
+#: never exceed 12h; the desktop half renders the day-scale duration as
+#: "Cache Hot (Local)". Consumers that read a warm-until for text (``/usage``,
+#: ``/status``) get None instead via the ``render_prompt_cache_state`` wrapper.
+#: Undeclared loopback routes (a router with no declaration) get no sentinel: the
+#: clock produces identical windows for a local server and an undeclared router,
+#: so the pill renders them "Cache Unknown", never a guessed local.
+_LOCAL_SENTINEL_SECONDS = 10 * 365 * 24 * 3600
 
 
-def _upstream_expiry(provider: str, base_url: str) -> bool:
-    """True when the route's own provider profile declares its cache expires on the upstream clock.
+def _declared_flag(provider: str, base_url: str, flag: str) -> bool:
+    """True when the route's own provider profile sets ``flag``.
 
     Resolves to exactly one profile — the named one, else the one claiming the host (a ``custom``
     endpoint) — never "any profile on this host": two profiles can share a loopback base URL, and
-    a declaration on one must not bleed into the other.
+    a declaration on one must not bleed into the other. Declarations are set as plain attributes
+    by the provider's own plugin (e.g. ``profile.prompt_cache_upstream_expiry = True``), so this
+    plugin holds no provider knowledge.
     """
     try:
         from providers import get_provider_profile, profile_for_host
@@ -42,9 +62,17 @@ def _upstream_expiry(provider: str, base_url: str) -> bool:
             profile = get_provider_profile(str(provider).strip().lower())
         if profile is None and base_url:
             profile = profile_for_host(base_url)
-        return bool(getattr(profile, "prompt_cache_upstream_expiry", False)) if profile is not None else False
+        return bool(getattr(profile, flag, False)) if profile is not None else False
     except Exception:  # noqa: BLE001 - a lookup failure must never break a turn
         return False
+
+
+def _upstream_expiry(provider: str, base_url: str) -> bool:
+    return _declared_flag(provider, base_url, "prompt_cache_upstream_expiry")
+
+
+def _local_declared(provider: str, base_url: str) -> bool:
+    return _declared_flag(provider, base_url, "prompt_cache_local")
 
 
 def _make_estimated_end(clock, original):
@@ -106,6 +134,77 @@ def _make_stored_window(clock, original):
     return _stored_window
 
 
+def _is_local_window(clock, window, *, provider, base_url) -> bool:
+    """A known window with no estimated end on a route whose provider declares it genuinely local.
+
+    The declaration is the only distinction: the clock produces identical windows for a local
+    server and an undeclared router, so without it the pill renders "Cache Unknown", never a
+    guessed "local".
+    """
+    if window is None or window.confidence == clock.UNKNOWN or window.estimated_until is not None:
+        return False
+    try:
+        from agent.model_metadata import is_local_endpoint
+
+        return is_local_endpoint(base_url) and _local_declared(provider, base_url)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _make_warm_until(clock, original):
+    def _warm_until(agent):
+        result = original(agent)
+        if result is not None:
+            return result
+        try:
+            import time
+
+            window = clock.cache_window(agent)
+            if _is_local_window(clock, window, provider=str(getattr(agent, "provider", "") or ""),
+                                base_url=str(getattr(agent, "base_url", "") or "")):
+                return time.time() + _LOCAL_SENTINEL_SECONDS
+        except Exception:  # noqa: BLE001 - the original None stands
+            pass
+        return None
+
+    return _warm_until
+
+
+def _make_stored_warm_until(clock, original):
+    def _stored_warm_until(raw_clock, *, session_id, generation, saved_route=(None, None, None)):
+        result = original(raw_clock, session_id=session_id, generation=generation, saved_route=saved_route)
+        if result is not None:
+            return result
+        try:
+            import time
+
+            window = clock._stored_window(raw_clock, session_id=session_id, generation=generation,
+                                          saved_route=saved_route)
+            provider, base_url, _model = clock._route_key(*saved_route)
+            if _is_local_window(clock, window, provider=provider, base_url=base_url):
+                return time.time() + _LOCAL_SENTINEL_SECONDS
+        except Exception:  # noqa: BLE001 - the original None stands
+            pass
+        return None
+
+    return _stored_warm_until
+
+
+def _make_render_prompt_cache_state(clock, original):
+    def _render_prompt_cache_state(warm_until, *, now=None):
+        try:
+            import time
+
+            if isinstance(warm_until, (int, float)) and not isinstance(warm_until, bool):
+                if warm_until - (time.time() if now is None else now) > 30 * 24 * 3600:
+                    return None  # the local sentinel: no expiry to report
+        except Exception:  # noqa: BLE001
+            pass
+        return original(warm_until, now=now)
+
+    return _render_prompt_cache_state
+
+
 def register(ctx=None) -> None:
     """Wrap the clock's decision points. Idempotent; safe to call on reload."""
     try:
@@ -131,6 +230,11 @@ def register(ctx=None) -> None:
         clock._estimated_end = _make_estimated_end(clock, originals["_estimated_end"])
         clock._managed_idle_end = _make_managed_idle_end(clock, originals["_managed_idle_end"])
         clock._stored_window = _make_stored_window(clock, originals["_stored_window"])
+        clock.prompt_cache_warm_until = _make_warm_until(clock, originals["prompt_cache_warm_until"])
+        clock.stored_prompt_cache_warm_until = _make_stored_warm_until(
+            clock, originals["stored_prompt_cache_warm_until"])
+        clock.render_prompt_cache_state = _make_render_prompt_cache_state(
+            clock, originals["render_prompt_cache_state"])
     except Exception as exc:  # noqa: BLE001 - core shapes moved; leave it alone
         logger.warning("prompt-cache-pill: patch failed (%s); clock left unpatched", exc)
         return

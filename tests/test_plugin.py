@@ -61,9 +61,10 @@ def registry(monkeypatch):
     monkeypatch.setattr(_providers, "_PROVIDER_LIST_CACHE", None)
 
 
-def _loopback_agent(name, upstream_expiry):
+def _loopback_agent(name, upstream_expiry, local=False):
     profile = ProviderProfile(name=name, auth_type="api_key", base_url=LOOPBACK_URL)
     profile.prompt_cache_upstream_expiry = upstream_expiry  # after construction, as a provider plugin declares it
+    profile.prompt_cache_local = local
     register_provider(profile)
     return SimpleNamespace(
         provider=name, base_url=LOOPBACK_URL, model="gpt-test", api_mode="chat_completions",
@@ -110,6 +111,49 @@ def test_a_plain_loopback_route_keeps_no_time_based_expiry(patched, registry, mo
     assert event.estimated_until is None
     assert prompt_cache_warm_until(agent) is None
     assert not prompt_cache_is_cold(agent, now=T0 + 10 * 3600)
+
+
+def test_a_declared_local_route_reports_the_local_sentinel(patched, registry, monkeypatch):
+    """A route whose provider declares it genuinely local reads as far-future, so the pill
+    can tell "local" from "unknown" without guessing a lifetime."""
+    import time
+
+    import agent.prompt_cache_clock as clock
+
+    agent = _loopback_agent("local-server", False, local=True)
+    _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
+    warm = clock.prompt_cache_warm_until(agent)
+    assert warm is not None and warm - time.time() > 30 * 24 * 3600
+
+
+def test_an_undeclared_loopback_route_never_gets_the_local_sentinel(patched, registry, monkeypatch):
+    """Without a declaration the clock's window is identical to a local server's, so the
+    pill must not claim "local": it renders "Cache Unknown"."""
+    import agent.prompt_cache_clock as clock
+
+    agent = _loopback_agent("undeclared-router", False)
+    _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
+    assert clock.prompt_cache_warm_until(agent) is None
+
+
+def test_a_declaring_loopback_route_never_gets_the_local_sentinel(patched, registry, monkeypatch):
+    import agent.prompt_cache_clock as clock
+
+    agent = _loopback_agent("cpa-loopback", True)
+    _turn(agent, _READ, sent_at=T0, monkeypatch=monkeypatch)
+    assert clock.prompt_cache_warm_until(agent) == T0 + 1800
+
+
+def test_a_saved_local_window_reports_the_local_sentinel(patched, registry):
+    import agent.prompt_cache_clock as clock
+
+    _loopback_agent("local-server", False, local=True)
+    raw = _stored_event("local-server", "gpt-test", estimated_until=None)
+    import time
+
+    warm = clock.stored_prompt_cache_warm_until(raw, session_id="s1", generation=0,
+                                                saved_route=("local-server", LOOPBACK_URL, "gpt-test"))
+    assert warm is not None and warm - time.time() > 30 * 24 * 3600
 
 
 def test_a_saved_clock_without_an_estimate_is_resolved_on_a_declaring_loopback_route(patched, registry):
