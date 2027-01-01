@@ -2,8 +2,8 @@ manifest_version: 2
 api_version: 1
 name: prompt-cache-pill
 label: Prompt cache pill
-version: "1.2.0"
-description: "The prompt-cache status pill, made to work everywhere: the gateway half honours prompt_cache_upstream_expiry on any provider profile (finite warm-until window for loopback routes fronting a hosted API) and distinguishes local from unknown; the desktop half paints it fire amber (live) / ice cyan (cold) / light green (Cache Hot (Local)) / Cache Unknown (undeclared). Provider- and model-agnostic; survives hermes update."
+version: "1.3.0"
+description: "The prompt-cache status pill, made to work everywhere: the gateway half honours prompt_cache_upstream_expiry on any provider profile (finite warm-until window for loopback routes fronting a hosted API), and the desktop half paints it fire amber (live) / ice cyan (cold) / Cache Unknown (undeclared). Provider- and model-agnostic; survives hermes update."
 author: rfran059
 kind: standalone
 license: MIT

@@ -26,25 +26,24 @@ The plugin is generic; adding a provider never touches it:
 - **Remote / OAuth** (OpenAI, Anthropic, …): core already gives them finite
   windows. Nothing to do.
 - **Local endpoint** (Basalt on `127.0.0.1:8081`, llama.cpp, vLLM): the pill
-  shows "Cache Hot (Local)" in light green — a known window with no expiry
-  clock, warm until evicted. Nothing to do.
+  shows "Cache Unknown". The clock produces identical windows for a local
+  server and an undeclared router, so no non-hardcoded signal separates them —
+  the pill never claims "local". Nothing to do.
 - **Loopback router fronting a hosted API** (like CPA): the router's own
   plugin sets one line on its profiles — `profile.prompt_cache_upstream_expiry
   = True` — and this plugin honours it. That declaration belongs to the router
   plugin (only it knows the upstream contract), never to this one. A loopback
   route with no declaration (a custom proxy with no plugin) renders as
-  "Cache Unknown": no window, never a guessed one. Only a route with a known
-  window and no expiry clock reads as "Cache Hot (Local)".
+  "Cache Unknown": no window, never a guessed one.
 
 ## Desktop half — `desktop/plugin.js`
 
-Paints the prompt-cache pill. Live: warm amber (fire), with the remaining
-time. Cold: ice cyan (deepened in light themes). Local: "Cache Hot (Local)"
-in light green — the gateway half marks a genuinely local window with a
-far-future warm-until (real tiers never exceed 12h), and the desktop half
-renders the day-scale duration as local. Unknown: "Cache Unknown" in the
-shell's tertiary ink — no window at all (an undeclared loopback route whose
-expiry is not declared). The portal shell pins every chip to primary ink, so
+Paints the prompt-cache pill. Live: warm amber (fire). Cold: ice cyan (deepened
+in light themes). Unknown state (no route clock — a local server, or an
+undeclared loopback route whose expiry is not declared): renamed from the bare
+tertiary "Cache" to "Cache Unknown" in the shell's tertiary ink. The clock
+produces identical windows for a local server and an undeclared router, so the
+pill never claims "local". The portal shell pins every chip to primary ink, so
 the half injects scoped exceptions and a small observer that repaints the pill
 after each render. The app copies this folder into
 `<hermes home>/desktop-plugins/` on rescan (Ctrl+K → "Reload desktop plugins")

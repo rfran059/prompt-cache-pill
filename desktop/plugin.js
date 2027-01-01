@@ -2,18 +2,18 @@
  * prompt-cache-pill — desktop half.
  *
  * Paints the portal status-bar prompt-cache pill:
- *   live    → warm amber (fire) — a real window, with the remaining time
+ *   live    → warm amber (fire)
  *   cold    → ice cyan (deepened in light themes)
- *   local   → "Cache Hot (Local)" in light green. The gateway half marks a
- *             genuinely local window with a far-future warm-until (real tiers
- *             never exceed 12h); the day-scale duration is the tell.
- *   unknown → "Cache Unknown" in the shell's tertiary ink. No window at all
- *             (an undeclared loopback route whose expiry is not declared).
+ *   unknown → "Cache Unknown" in the shell's tertiary ink. No route clock
+ *             applies (a local server, or an undeclared loopback route whose
+ *             expiry is not declared) — core renders it as a bare "Cache";
+ *             the observer below renames it. The clock produces identical
+ *             windows for a local server and an undeclared router, so the
+ *             pill never claims "local": that would lie for one of them.
  *
  * The portal shell pins every chip to primary ink, hiding the state colour,
  * so this injects scoped exceptions. The gateway half (../__init__.py) makes
- * the pill appear at all for loopback routes fronting a hosted API, and
- * distinguishes local from unknown.
+ * the pill appear at all for loopback routes fronting a hosted API.
  *
  * Plain ESM, loaded uncompiled by the desktop app. No imports needed: the
  * style is appended to <head> on register and removed on unload.
@@ -31,19 +31,9 @@ const CSS = `
 :root[data-shell='portal']:not(.dark) [data-slot='portal-status-bar-chip'][data-status-item='prompt-cache'] > .text-ds-warning {
   color: var(--portal-raw-cyan-ink-light, #00696b);
 }
-/* Local (no expiry clock): the observer marks the chip; paint its face a light green. */
-:root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='prompt-cache'][data-cache-local='hot'] > * {
-  color: var(--portal-raw-green-ink-dark, #3fd68a);
-}
-:root[data-shell='portal']:not(.dark) [data-slot='portal-status-bar-chip'][data-status-item='prompt-cache'][data-cache-local='hot'] > * {
-  color: var(--portal-raw-green-deep, #086b36);
-}
 `
 
 const UNKNOWN_LABEL = 'Cache Unknown'
-const LOCAL_LABEL = 'Cache Hot (Local)'
-// Real tiers never exceed 12h; a day-scale remaining time is the local sentinel.
-const LOCAL_HOURS = 100
 
 function paintChip(chip) {
   const face = chip.firstElementChild
@@ -57,21 +47,6 @@ function paintChip(chip) {
   const cold = face.classList.contains('text-ds-warning')
 
   if (live || cold) {
-    // A day-scale remaining time is the local sentinel, not a real tier: a
-    // genuinely local window, warm until evicted.
-    const hours = label ? parseInt(label.textContent.match(/(\d+)h/)?.[1] ?? '0', 10) : 0
-
-    if (live && hours >= LOCAL_HOURS) {
-      if (label.textContent !== LOCAL_LABEL) {
-        label.textContent = LOCAL_LABEL
-      }
-
-      chip.setAttribute('data-cache-local', 'hot')
-      return
-    }
-
-    chip.removeAttribute('data-cache-local')
-
     // Normalize the live/cold label: pipe divider, capitalized state word.
     if (label) {
       const next = label.textContent
@@ -103,7 +78,7 @@ function paintAll() {
 export default {
   id: STYLE_ID,
   name: 'Prompt cache pill',
-  description: 'Fire/ice ink for the prompt-cache status pill (amber live, cyan cold, light green local, unknown otherwise).',
+  description: 'Fire/ice ink for the prompt-cache status pill (amber live, cyan cold, unknown otherwise).',
   register(ctx) {
     let style = document.querySelector(`style[data-plugin="${STYLE_ID}"]`)
 
@@ -136,5 +111,5 @@ export default {
       observer.disconnect()
       style.remove()
     })
-  }
+  },
 }
