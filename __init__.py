@@ -55,14 +55,30 @@ def _declared_flag(provider: str, base_url: str, flag: str) -> bool:
     plugin holds no provider knowledge.
     """
     try:
-        from providers import get_provider_profile, profile_for_host
+        from providers import get_provider_profile, list_providers, profile_for_host
 
-        profile = None
+        candidates = []
         if provider:
-            profile = get_provider_profile(str(provider).strip().lower())
-        if profile is None and base_url:
-            profile = profile_for_host(base_url)
-        return bool(getattr(profile, flag, False)) if profile is not None else False
+            named = get_provider_profile(str(provider).strip().lower())
+            if named is not None:
+                candidates.append(named)
+        if base_url:
+            hosted = profile_for_host(base_url)
+            if hosted is not None:
+                candidates.append(hosted)
+        if base_url:
+            # A provider plugin may register its profile under its own name with
+            # its own base_url (no hostnames claim): match the exact base_url.
+            target = str(base_url).rstrip("/")
+            for candidate in list_providers():
+                if str(getattr(candidate, "base_url", "") or "").rstrip("/") == target:
+                    candidates.append(candidate)
+                    break
+        for profile in candidates:
+            value = getattr(profile, flag, None)
+            if value is not None:
+                return bool(value)
+        return False
     except Exception:  # noqa: BLE001 - a lookup failure must never break a turn
         return False
 
